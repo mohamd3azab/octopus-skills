@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "id": "azab.room-check",
+  "name": "Room check",
+  "version": "1.0.0",
+  "author": "Mohammad Azab",
+  "description": "Find rooms that will break a schedule: not placed, not enclosed, redundant, without a number or name, or sharing a number with another room in the same phase. Reads only.",
+  "family": "Read",
+  "changesModel": false,
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "level": {
+        "type": "string",
+        "description": "Part of a level name. Leave empty to check every level. Rooms that are not placed may have no level, so leave it empty to see all of them."
+      }
+    }
+  },
+  "entry": "script.cs",
+  "revit": ["2025"]
+}
