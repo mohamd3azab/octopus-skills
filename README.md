@@ -1,18 +1,40 @@
-﻿# Octopus skills catalog
+# Octopus skills
 
-This catalog holds C# script skills for Octopus, The Model Brain for Revit. Each version includes its source, manifest, guidance and example inputs. Published versions are immutable. The owner reviews and merges contributions before GitHub Pages publishes and signs them.
+The open catalog of skills for [Octopus](https://mohamdazab.com/octopus/), the model brain for Revit.
 
-In the Octopus client, open **My skills → Browse catalog**, choose a skill and install it. The catalog address and embedded review public key are supplied with the Octopus release. The client integration is phase 3; until it is available, the command-line tool can validate and pack local packages. A reviewed badge requires the client's verification of the package identity, content hash and signature. Running still follows the person's approval setting.
+A skill is a job Octopus can do again: a short C# script, a manifest and a page that explains it. You can read the code of every skill here before you run it. To see what Octopus itself does, start with [octopus-revit](https://github.com/mohamd3azab/octopus-revit).
 
-To contribute, see CONTRIBUTING.md. Contributors open pull requests with unpacked source under skills/<id>/<version>/. Review includes the source and its behavior in Revit. The signing secret is used only after merge.
+## Install a skill
 
-Build the tool with .NET 8:
+In Revit, open **My skills** in Octopus, choose **Browse catalog**, pick a skill and install it. Octopus checks the package and its signature. Running a skill still follows your approval setting.
+
+## Propose a skill
+
+Open a pull request with your skill under `skills/<id>/<version>/`. [CONTRIBUTING.md](CONTRIBUTING.md) explains the files and the rules. I read the code and check it in Revit before I merge it. A published version never changes; a fix is a new version.
+
+## How a skill is checked and signed
+
+1. The pull request check validates the package and refuses edits to published versions.
+2. After the merge, the publishing workflow signs the package's identity and content hash with ECDSA P-256 and SHA-256, in IEEE P1363 format.
+3. Octopus verifies the signature with the public key built into it. The same key is in `keys/octopus-review-public.pem`.
+
+Anyone can verify a package:
+
+    octoskill verify <package> --signature <base64> --public-key keys/octopus-review-public.pem
+
+## Build the tool
+
+You need the .NET 8 SDK or later.
 
     dotnet build tools/OctopusSkill/OctopusSkill.csproj -c Release
     dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll validate skills/example.hello-octopus/1.0.0
 
-Without Revit API assemblies, validation checks syntax and System-level policy. Full compilation and Autodesk policy require --revit-api and are repeated by Octopus before execution.
+Without the Revit API, validation covers syntax and the general script policy. Add `--revit-api "C:\Program Files\Autodesk\Revit 2025"` for a full compile. Octopus repeats the full check before it runs a skill.
 
-Publishing requires GitHub Pages configured for GitHub Actions and an owner-provided OCTOPUS_SIGNING_KEY secret containing a PKCS#8 P-256 private PEM. The owner manages the key. The public key is `keys/octopus-review-public.pem` and is also built into Octopus; anyone can check a signature with `octoskill verify <package> --signature <base64> --public-key keys/octopus-review-public.pem`. The publishing workflow uses ECDSA P-256 / SHA-256 and IEEE P1363 signatures.
+## For the maintainer
 
-License: MIT (see LICENSE). By opening a pull request you agree that your skill is published under the MIT license.
+Publishing needs GitHub Pages set to GitHub Actions and the secret `OCTOPUS_SIGNING_KEY`, a PKCS#8 P-256 private key in PEM form.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). By opening a pull request you agree that your skill is published under it. Octopus itself is a separate product with its own licence.
