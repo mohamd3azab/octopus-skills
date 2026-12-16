@@ -149,6 +149,9 @@ public static class SkillCli
         {
             p.Manifest.Id, p.Manifest.Name, p.Manifest.Version, p.Manifest.Author, p.Manifest.Description,
             p.Manifest.Family, p.Manifest.ChangesModel, p.Manifest.Revit, p.ContentHash,
+            // The marketplace's sections and its page before installing (docs/MARKETPLACE.md).
+            Kind = ToolPackage.KindOf(p.Manifest),
+            Inputs = ToolPackage.Fields(p.Manifest).Select(f => f.Label.Length > 0 ? f.Label : f.Name).Take(50).ToArray(),
             Signature = keyVariable is null ? null : SkillSigning.Sign(p, keyVariable),
             Package = $"packages/{p.Manifest.Id}-{p.Manifest.Version}.octoskill"
         }).ToArray();

@@ -122,6 +122,7 @@ public static class MarketCli
     private static object FlowEntry(FlowPackage package, string packages, string? keyVariable, bool good)
     {
         var flow = package.ReadFlow();
+        var trigger = flow.Nodes.Where(n => n.Kind == "trigger").Select(n => FlowTrigger.From(flow, n)).FirstOrDefault();
         var signature = keyVariable is null || !good ? null : SkillSigning.SignMessage(FlowPackage.SignatureMessage(package.Manifest), keyVariable);
         var published = signature is null ? package : package.WithSignature(signature);
         if (good)
@@ -136,6 +137,9 @@ public static class MarketCli
             Kinds = flow.Nodes.Select(n => n.Kind).Distinct(StringComparer.Ordinal).ToArray(),
             Tools = flow.Nodes.Select(n => n.Text("tool").Trim()).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToArray(),
             ChangesModel = flow.Nodes.Any(n => n.Changes != "none"),
+            Steps = flow.Nodes.Select(n => Line(n.Title.Trim().Length > 0 ? n.Title : n.Kind)).Take(50).ToArray(),
+            Trigger = trigger?.Kind.ToString() ?? "Manual",
+            Schedule = trigger?.Schedule ?? "",
             package.Manifest.ContentHash,
             Signature = signature,
             Package = "packages/" + package.FileName,
@@ -159,10 +163,19 @@ public static class MarketCli
             Schedule = definition["schedule"] is JsonValue s && s.TryGetValue<string>(out var cron) ? cron : "",
             AfterSync = definition["afterSync"] is JsonValue a && a.TryGetValue<bool>(out var sync) && sync,
             Tools = package.Tools(),
+            Steps = definition["calls"]!.AsArray().Select(c => Line(c?["input"]?["title"] is JsonValue title &&
+                title.TryGetValue<string>(out var said) && said.Trim().Length > 0 ? said : c?["tool"]?.ToString() ?? "")).ToArray(),
             package.Manifest.ContentHash,
             Signature = signature,
             Package = "packages/" + package.FileName,
         };
+    }
+
+    /// <summary>One line for the index: trimmed, at most 200 characters.</summary>
+    private static string Line(string text)
+    {
+        var line = text.Trim();
+        return line.Length <= 200 ? line : line.Substring(0, 199) + "…";
     }
 
     /// <summary>The id and version a folder's path gives (…/&lt;id&gt;/&lt;version&gt;), and only the files a version may hold.</summary>
