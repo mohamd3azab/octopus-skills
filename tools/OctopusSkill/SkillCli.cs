@@ -21,13 +21,28 @@ public static class SkillCli
                 "hash" => Array.Empty<string>(),
                 "sign" => new[] { "--key-env" },
                 "verify" => new[] { "--signature", "--public-key" },
-                "index" => new[] { "-o", "--sign-key-env" },
+                "index" => new[] { "-o", "--sign-key-env", "--flows", "--agents" },
                 _ => throw new InvalidDataException("Unknown octoskill command.")
             };
             if (options.Keys.Except(allowed).Any()) throw new InvalidDataException("Unknown option for " + args[0] + ".");
             string Required(string name) => options.GetValueOrDefault(name) ?? throw new InvalidDataException("Missing " + name + ".");
             switch (args[0])
             {
+                case "validate" when MarketCli.IsFlow(args[1]) || MarketCli.IsAgent(args[1]):
+                {
+                    // A flow or an agent of the marketplace (docs/MARKETPLACE.md).
+                    var problems = new List<string>();
+                    var api = options.GetValueOrDefault("--revit-api");
+                    if (MarketCli.IsFlow(args[1]))
+                        MarketCli.ReadFlow(args[1], api, problems);
+                    else
+                        MarketCli.ReadAgent(args[1], api, problems);
+                    foreach (var problem in problems)
+                        error.WriteLine(problem);
+                    if (problems.Count == 0)
+                        output.WriteLine("Valid.");
+                    return problems.Count == 0 ? 0 : 1;
+                }
                 case "validate":
                 {
                     var result = Read(args[1]);
@@ -63,7 +78,8 @@ public static class SkillCli
                     return valid ? 0 : 1;
                 }
                 case "index":
-                    Index(args[1], Required("-o"), options.GetValueOrDefault("--sign-key-env"));
+                    Index(args[1], Required("-o"), options.GetValueOrDefault("--sign-key-env"),
+                        options.GetValueOrDefault("--flows"), options.GetValueOrDefault("--agents"));
                     output.WriteLine("Catalog index written.");
                     return 0;
                 default: throw new InvalidDataException("Unknown command.");
@@ -89,54 +105,7 @@ public static class SkillCli
         return options;
     }
 
-    public static SkillPackageResult Read(string path)
-    {
-        if (!Directory.Exists(path)) return SkillPackageReader.Read(path);
-        var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        var problems = new List<string>();
-        Visit(path);
-        var result = SkillPackageReader.FromEntries(entries, problems);
-        if (!result.Success) return result;
-        using var stream = new MemoryStream();
-        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
-            foreach (var entry in result.Package!.Entries)
-            {
-                using var writer = zip.CreateEntry(entry.Key, CompressionLevel.Optimal).Open();
-                writer.Write(entry.Value);
-            }
-        return stream.Length <= SkillPackageReader.MaxFileBytes ? result :
-            new(null, new[] { "The package file exceeds 1 MB." });
-
-        void Visit(string directory)
-        {
-            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
-            {
-                problems.Add("Symbolic links are not allowed: " + directory);
-                return;
-            }
-            foreach (var file in Directory.EnumerateFileSystemEntries(directory))
-            {
-                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
-                {
-                    problems.Add("Symbolic links are not allowed: " + file);
-                    continue;
-                }
-                if (Directory.Exists(file)) { Visit(file); continue; }
-                var name = Path.GetRelativePath(path, file).Replace(Path.DirectorySeparatorChar, '/');
-                if (entries.Count >= SkillPackageReader.MaxEntries)
-                {
-                    problems.Add("The package has more than 50 entries.");
-                    continue;
-                }
-                if (new FileInfo(file).Length > SkillPackageReader.MaxEntryBytes)
-                {
-                    problems.Add("Entry exceeds 256 KB: " + name);
-                    continue;
-                }
-                entries.Add(name, File.ReadAllBytes(file));
-            }
-        }
-    }
+    public static SkillPackageResult Read(string path) => Directory.Exists(path) ? SkillPackageReader.ReadFolder(path) : SkillPackageReader.Read(path);
 
     private static SkillPackage Require(SkillPackageResult result) =>
         result.Success ? result.Package! : throw new InvalidDataException(string.Join(Environment.NewLine, result.Problems));
@@ -154,7 +123,7 @@ public static class SkillCli
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private static void Index(string root, string destination, string? keyVariable)
+    private static void Index(string root, string destination, string? keyVariable, string? flowsRoot = null, string? agentsRoot = null)
     {
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The skills root does not exist.");
         if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("The skills root cannot be a symbolic link.");
@@ -188,11 +157,16 @@ public static class SkillCli
         Directory.CreateDirectory(Path.Combine(staging, "packages"));
         try
         {
+            // Flows and agents (docs/MARKETPLACE.md): checked, packed and signed into the same packages folder.
+            var flows = MarketCli.Index(flowsRoot, flows: true, Path.Combine(staging, "packages"), keyVariable, problems);
+            var agents = MarketCli.Index(agentsRoot, flows: false, Path.Combine(staging, "packages"), keyVariable, problems);
+            if (problems.Count > 0)
+                throw new InvalidDataException(string.Join(Environment.NewLine, problems));
             foreach (var package in packages)
                 WritePackage(Path.Combine(staging, "packages", $"{package.Manifest.Id}-{package.Manifest.Version}.octoskill"), package);
             File.WriteAllText(Path.Combine(staging, "index.json"), JsonSerializer.Serialize(new
             {
-                Format = 1, Generated = DateTimeOffset.UtcNow, Skills = skills
+                Format = 1, Generated = DateTimeOffset.UtcNow, Skills = skills, Flows = flows, Agents = agents
             }, SkillPackageReader.Json));
             if (!Directory.Exists(target)) Directory.Move(staging, target);
             else
@@ -217,8 +191,19 @@ public static class SkillSigning
     private static byte[] Payload(SkillPackage package) =>
         Encoding.UTF8.GetBytes($"octoskill-v1:{package.Manifest.Id}@{package.Manifest.Version}:{package.ContentHash}");
 
-    public static string Sign(SkillPackage package, string environmentVariable)
+    public static string Sign(SkillPackage package, string environmentVariable) =>
+        SignBytes(Payload(package), environmentVariable);
+
+    /// <summary>Signs a flow's or an agent's message (octoflow-v1:…, octoagent-v1:…) the same way as a skill's.</summary>
+    public static string SignMessage(string message, string environmentVariable) =>
+        SignBytes(Encoding.UTF8.GetBytes(message), environmentVariable);
+
+    private static string SignBytes(byte[] payload, string environmentVariable)
     {
+#if NETFRAMEWORK
+        // Only the catalogue's publishing signs, with the .NET 8 octoskill on GitHub; .NET Framework cannot read the key.
+        throw new InvalidDataException("Signing needs the octoskill of Revit 2025 or later (.NET 8). This one, for Revit 2023 and 2024, checks, packs and verifies.");
+#else
         var pem = Environment.GetEnvironmentVariable(environmentVariable);
         if (string.IsNullOrWhiteSpace(pem)) throw new InvalidDataException("The signing key environment variable is missing or empty.");
         var fields = PemEncoding.Find(pem);
@@ -231,29 +216,16 @@ public static class SkillSigning
             key.ImportPkcs8PrivateKey(bytes, out var read);
             if (read != bytes.Length) throw new CryptographicException("Unexpected trailing private key bytes.");
             CheckCurve(key);
-            return Convert.ToBase64String(key.SignData(Payload(package), HashAlgorithmName.SHA256,
+            return Convert.ToBase64String(key.SignData(payload, HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation));
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
+#endif
     }
 
-    public static bool Verify(SkillPackage package, string signature, string publicPem)
-    {
-        try
-        {
-            var fields = PemEncoding.Find(publicPem);
-            if (!publicPem.AsSpan()[fields.Label].SequenceEqual("PUBLIC KEY")) return false;
-            using var key = ECDsa.Create();
-            var bytes = Convert.FromBase64String(publicPem[fields.Base64Data]);
-            key.ImportSubjectPublicKeyInfo(bytes, out var read);
-            if (read != bytes.Length) return false;
-            CheckCurve(key);
-            var decoded = Convert.FromBase64String(signature);
-            return decoded.Length == 64 && key.VerifyData(Payload(package), decoded, HashAlgorithmName.SHA256,
-                DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        }
-        catch (Exception ex) when (ex is ArgumentException or CryptographicException or FormatException) { return false; }
-    }
+    /// <summary>The same check the add-in makes (SkillSignature), on .NET 8 and .NET Framework.</summary>
+    public static bool Verify(SkillPackage package, string signature, string publicPem) =>
+        SkillSignature.Verify(package.Manifest.Id, package.Manifest.Version, package.ContentHash, signature, publicPem);
 
     private static void CheckCurve(ECDsa key)
     {

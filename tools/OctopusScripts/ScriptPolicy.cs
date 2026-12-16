@@ -21,11 +21,15 @@ public static class ScriptPolicy
                 Add("UnsafeCode", "unsafe", token.SpanStart);
             if (token.IsKind(SyntaxKind.ExternKeyword))
                 Add("NativeInterop", "extern", token.SpanStart);
+            // async work continues after the script returned, outside Revit's API context.
+            if (token.IsKind(SyntaxKind.AsyncKeyword) || token.IsKind(SyntaxKind.AwaitKeyword))
+                Add("BackgroundExecution", token.Text, token.SpanStart);
         }
 
         foreach (var node in root.DescendantNodes(n => n.FullSpan.IntersectsWith(body)))
         {
             if (!body.Contains(node.Span)) continue;
+            // A local function may call itself (owner, 2026-11-29): ScriptCompiler stops it before the stack runs out.
             var (symbol, position) = node switch
             {
                 SimpleNameSyntax name => (model.GetSymbolInfo(name).Symbol, name.SpanStart),
@@ -40,7 +44,7 @@ public static class ScriptPolicy
             if (rule is not null)
             {
                 // A construction may bind both its type name and its constructor.
-                var display = symbol is IMethodSymbol { MethodKind: MethodKind.Constructor } && rule != "FileWrite"
+                var display = symbol is IMethodSymbol { MethodKind: MethodKind.Constructor }
                     ? type.ToDisplayString() : symbol.ToDisplayString();
                 Add(rule, display, position);
             }
@@ -69,8 +73,8 @@ public static class ScriptPolicy
             owner == "System.Type" && symbol.Name is "GetType" or "InvokeMember" or "GetMethod" or "GetMethods" or "GetProperty" or
                 "GetProperties" or "GetField" or "GetFields" or "GetMember" or "GetMembers" or "GetConstructor" or "GetConstructors" or "GetEvent")
             return "Reflection";
-        if (InNamespace(ns, "System.Net")) return "Network";
-        if (owner == "System.Diagnostics.Process") return "Process";
+        // The internet, other programs and files are allowed (owner, 2026-11-29); ScriptScan names them and the person
+        // reads a notice with the run. Nothing about them is refused.
         if (InNamespace(ns, "System.Reflection.Emit") ||
             owner == "System.Reflection.Assembly" && symbol.Name.StartsWith("Load", StringComparison.Ordinal))
             return "Reflection";
@@ -80,59 +84,38 @@ public static class ScriptPolicy
             return "BackgroundExecution";
         if (owner == "System.Environment" && symbol.Name is "Exit" or "SetEnvironmentVariable")
             return "Environment";
-        if (type.Name is "Transaction" or "TransactionGroup" or "SubTransaction")
+        // Revit's transactions are Octopus's to open. Other programs' own (AutoCAD's, docs/AUTOCAD_BRIDGE.md) are their API.
+        if (InNamespace(ns, "Autodesk.Revit") && type.Name is "Transaction" or "TransactionGroup" or "SubTransaction")
             return "Transaction";
-        if (type.Name is "Document" or "UIDocument" && symbol.Name is "Save" or "SaveAs" or "Close" or "SynchronizeWithCentral" ||
-            owner == "Autodesk.Revit.UI.UIApplication" && symbol.Name == "OpenAndActivateDocument")
+        // Saving, syncing, closing and opening are allowed when the person asks (owner, 2026-11-29), through ctx.Save,
+        // ctx.Sync, ctx.Close and ctx.Open: Revit refuses them while the script's changes are open, so Octopus does them
+        // right after the changes are kept. The raw calls are pointed there (the refusal says how), never silently dropped.
+        if (type.Name is "Document" or "UIDocument" && symbol.Name is "Save" or "SaveAs" or "SaveAndClose" or "Close" or "SynchronizeWithCentral" ||
+            owner == "Autodesk.Revit.UI.UIApplication" && symbol.Name == "OpenAndActivateDocument" ||
+            owner == "Autodesk.Revit.ApplicationServices.Application" && symbol.Name is "OpenDocumentFile" or "NewProjectDocument" or "NewFamilyDocument" or "NewProjectTemplateDocument")
             return "DocumentLifecycle";
-        return IsFileWrite(owner, symbol, node, model) ? "FileWrite" : null;
+        // Octopus opens, builds, flexes, loads and closes family documents itself (ctx.NewFamily, ctx.EditFamily). Raw
+        // EditFamily opens a document nobody closes; LoadFamily into another document skips the flexing check.
+        if (owner == "Autodesk.Revit.DB.Document" && (symbol.Name == "EditFamily" ||
+                symbol.Name == "LoadFamily" && symbol is IMethodSymbol load && load.Parameters.Length > 0 && load.Parameters[0].Type.Name == "Document"))
+            return "FamilyDocument";
+        // PostCommand is allowed (owner, 2026-11-29): Revit runs the command after the script, as if the person clicked it.
+        // A reference rebuilt from text (ParseFromStableRepresentation, for tile pattern lines) is allowed too; ScriptCompiler
+        // stops a script that keeps failing to parse (guessing), the cause of the 2026-11-25 office crash.
+        // A handler left on a Revit event runs later, outside the script and its transaction.
+        if (symbol is IEventSymbol && InNamespace(ns, "Autodesk.Revit"))
+            return "EventSubscription";
+        // Work that runs later, outside Revit's API context: external events, timers, dispatcher queues, task chains.
+        if (owner is "Autodesk.Revit.UI.ExternalEvent" or "System.Threading.Timer" or "System.Timers.Timer" or "System.Windows.Threading.DispatcherTimer" or "System.Threading.Tasks.TaskFactory" ||
+            owner == "System.Windows.Threading.Dispatcher" && symbol.Name is "BeginInvoke" or "InvokeAsync" ||
+            owner == "System.Threading.Tasks.Task" && symbol.Name is "ContinueWith" or "Delay" or "Factory" or "Start")
+            return "BackgroundExecution";
+        // A window left open after the script ends would call Revit from its buttons, outside the API context.
+        if (symbol.Name == "Show" && symbol is IMethodSymbol && owner is "System.Windows.Window" or "System.Windows.Forms.Form" or "System.Windows.Forms.Control")
+            return "ModelessWindow";
+        return null;
     }
 
     private static bool InNamespace(string actual, string root) =>
         actual == root || actual.StartsWith(root + ".", StringComparison.Ordinal);
-
-    private static bool IsFileWrite(string owner, ISymbol symbol, SyntaxNode node, SemanticModel model)
-    {
-        if (symbol is IPropertySymbol)
-        {
-            if (owner is not ("System.IO.FileInfo" or "System.IO.DirectoryInfo" or "System.IO.FileSystemInfo")) return false;
-            var target = node.Parent is MemberAccessExpressionSyntax access && access.Name == node ? access : node;
-            return target.Parent is AssignmentExpressionSyntax assignment && assignment.Left == target;
-        }
-        if (symbol is not IMethodSymbol method) return false;
-        var name = method.Name;
-        if (owner == "System.IO.FileStream" && method.MethodKind == MethodKind.Constructor ||
-            owner is "System.IO.File" or "System.IO.FileInfo" && name is "Open" or "OpenHandle")
-            return !IsReadOnlyOpen(node, model);
-        if (owner == "System.IO.StreamWriter" && method.MethodKind == MethodKind.Constructor) return true;
-        if (owner is not ("System.IO.File" or "System.IO.Directory" or "System.IO.FileStream" or
-            "System.IO.StreamWriter" or "System.IO.FileInfo" or "System.IO.DirectoryInfo" or "System.IO.Stream" or "System.IO.TextWriter"))
-            return false;
-
-        return name.StartsWith("Write", StringComparison.Ordinal) || name.StartsWith("Append", StringComparison.Ordinal) ||
-            name.StartsWith("Create", StringComparison.Ordinal) || name.StartsWith("Set", StringComparison.Ordinal) ||
-            name is "Delete" or "Move" or "MoveTo" or "Replace" or "Copy" or "CopyTo" or "OpenWrite" or
-                "Encrypt" or "Decrypt" or "FlushAsync" ||
-            name == "Flush" && owner is "System.IO.FileStream" or "System.IO.StreamWriter" ||
-            name == "CreateSubdirectory";
-    }
-
-    private static bool IsReadOnlyOpen(SyntaxNode node, SemanticModel model)
-    {
-        var call = node.Parent is MemberAccessExpressionSyntax member && member.Name == node ? member : node;
-        if (call.Parent is InvocationExpressionSyntax invocation && invocation.Expression == call) call = invocation;
-        var arguments = model.GetOperation(call) switch
-        {
-            IInvocationOperation operation => operation.Arguments,
-            IObjectCreationOperation operation => operation.Arguments,
-            _ => default
-        };
-        if (arguments.IsDefault) return false;
-        return arguments.Any(a => a.Parameter?.Type.ToDisplayString() == "System.IO.FileMode" &&
-                a.Value.ConstantValue is { HasValue: true, Value: (int)FileMode.Open }) &&
-            arguments.Any(a => a.Parameter?.Type.ToDisplayString() == "System.IO.FileAccess" &&
-                a.Value.ConstantValue is { HasValue: true, Value: (int)FileAccess.Read }) &&
-            !arguments.Any(a => a.Parameter?.Type.ToDisplayString() == "System.IO.FileOptions" &&
-                !(a.Value.ConstantValue is { HasValue: true, Value: int flags } && (flags & (int)FileOptions.DeleteOnClose) == 0));
-    }
 }

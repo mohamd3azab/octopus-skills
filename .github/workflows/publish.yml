@@ -1,4 +1,4 @@
-﻿name: Publish reviewed skills
+name: Publish reviewed skills, flows and agents
 on:
   push:
     branches: [main]
@@ -17,11 +17,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - run: dotnet build tools/OctopusSkill/OctopusSkill.csproj -c Release
+      - run: dotnet build tools/OctopusSkill/OctopusSkill.csproj -c Release -f net8.0
       - name: Validate, sign and index
         env:
           OCTOPUS_SIGNING_KEY: ${{ secrets.OCTOPUS_SIGNING_KEY }}
-        run: dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll index skills -o site --sign-key-env OCTOPUS_SIGNING_KEY
+        run: dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll index skills --flows flows --agents agents -o site --sign-key-env OCTOPUS_SIGNING_KEY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/

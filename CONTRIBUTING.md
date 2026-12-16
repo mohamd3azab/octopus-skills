@@ -23,4 +23,49 @@ Run validation before submitting:
 
 Open a pull request with the unpacked files so the owner can read the script. Once a version is on main, create a new version to change it. The PR check refuses edits or removal of published versions. Validation without Revit is limited to syntax and System-level policy. The owner reviews the source and Revit behavior before merge. Publishing after merge signs the package hash and identity using the repository secret. Contributors never supply private keys or review flags. Every execution remains subject to Octopus approval and logging.
 
-Pull requests may only add new skills/<id>/<version>/ folders. Tool and workflow changes come only from maintainers on main.
+Pull requests may only add new skills/<id>/<version>/, flows/<id>/<version>/ or agents/<id>/<version>/ folders. Tool and workflow changes come only from maintainers on main.
+
+# Contributing a flow
+
+In Octopus Flow, open **Marketplace**, choose your flow under **Share yours** and press **Prepare to share**. Octopus
+writes `Documents\Octopus Skills\marketplace\flows\<id>\<version>\flow.json` without your project, its files, your
+words or the edit history. Read it: once merged it is public.
+
+    flows/<id>/<version>/
+      flow.json
+      README.md        (optional)
+
+The flow's `id` is its folder's name; the folder below it is the version (MAJOR.MINOR.PATCH). It needs an `author` and
+a `description` (what it does, at most 600 characters). A published flow has no `project`, `request` or `history`. Its
+C# steps get the same check as a skill; Python steps are read by the reviewer. Validate it:
+
+    dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll validate flows/<id>/<version>
+
+# Contributing an agent
+
+In Octopus Flow, **Marketplace → Share yours**, choose your agent and press **Prepare to share**; or write the file:
+
+    agents/<id>/<version>/
+      agent.json
+      README.md        (optional)
+
+```json
+{
+  "name": "Warnings watch",
+  "description": "After each Sync, counts Revit's warnings by kind and says which kinds grew.",
+  "author": "Your name",
+  "request": "Count the model's warnings by kind after each Sync and tell me which grew.",
+  "schedule": "",
+  "afterSync": true,
+  "runsPerDay": 12,
+  "calls": [{ "tool": "run_query", "input": { "title": "Warnings by kind", "code": "..." } }]
+}
+```
+
+`request` is the goal in words. `schedule` is cron (`0 7 * * 1-5`) or empty; `afterSync` runs it after each Sync with
+Central; `runsPerDay` is 1 to 48. `calls` are 1 to 20 reads, each a tool of Octopus and its input. An agent only reads:
+when it is installed, Octopus refuses any tool that changes a model or waits for the person. The file may not choose
+the model, the AI that explains reports or whether it is on: the person who installs it does. `run_query` code gets the
+same check as a skill. Validate it:
+
+    dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll validate agents/<id>/<version>

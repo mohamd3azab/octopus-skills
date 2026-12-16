@@ -1,0 +1,18 @@
+{
+  "name": "Warnings watch",
+  "description": "After each Sync, counts Revit's warnings by kind and says which kinds grew or appeared since the last report.",
+  "author": "Octopus",
+  "request": "Count the model's warnings by kind after each Sync and tell me which kinds grew.",
+  "schedule": "",
+  "afterSync": true,
+  "runsPerDay": 12,
+  "calls": [
+    {
+      "input": {
+        "title": "Warnings by kind",
+        "code": "var groups = ctx.Doc.GetWarnings()\n    .GroupBy(w => w.GetDescriptionText())\n    .Select(g => new { key = g.Key, count = g.Count() })\n    .OrderByDescending(g => g.count)\n    .ToList();\nreturn new { total = groups.Sum(g => g.count), groups };"
+      },
+      "tool": "run_query"
+    }
+  ]
+}

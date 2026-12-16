@@ -1,8 +1,14 @@
+#if NETFRAMEWORK
+extern alias scripts;
+using ScriptCompiler = scripts::RevitProjectBrain.Scripts.ScriptCompiler;
+using ScriptLibraries = scripts::RevitProjectBrain.Scripts.ScriptLibraries;
+#else
+using RevitProjectBrain.Scripts;
+#endif
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
-using RevitProjectBrain.Scripts;
 
 namespace OctopusSkill;
 
@@ -15,10 +21,39 @@ public static class SkillCodeCheck
         "Autodesk.Revit.DB.Plumbing", "Autodesk.Revit.DB.Structure", "Autodesk.Revit.UI", "Autodesk.Revit.UI.Selection"
     ];
 
+#if NETFRAMEWORK
+    /// <summary>
+    /// What a script compiles against in Revit 2023 and 2024 (AiScripts.RuntimeReferences there): .NET Framework 4.8's
+    /// libraries and facades, and the libraries Octopus ships for it (System.Text.Json...), read from beside octoskill.exe
+    /// or, when octoskill runs alone, from the copies inside it.
+    /// </summary>
+    private static List<MetadataReference> RuntimeReferences()
+    {
+        var runtime = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
+        var references = new[] { "mscorlib.dll", "System.dll", "System.Core.dll", "System.Numerics.dll", "System.Xml.dll", "System.Xml.Linq.dll", "System.Net.Http.dll",
+                Path.Combine("Facades", "netstandard.dll"), Path.Combine("Facades", "System.Runtime.dll") }
+            .Select(name => Path.Combine(runtime, name)).Where(File.Exists).Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).ToList();
+        foreach (var name in new[] { "System.Text.Json", "System.Memory", "System.Buffers", "System.Runtime.CompilerServices.Unsafe", "System.Text.Encodings.Web",
+                     "Microsoft.Bcl.AsyncInterfaces", "System.Threading.Tasks.Extensions", "System.ValueTuple", "System.Numerics.Vectors" })
+        {
+            var beside = Path.Combine(AppContext.BaseDirectory, name + ".dll");
+            if (File.Exists(beside)) references.Add(MetadataReference.CreateFromFile(beside));
+            else if (RevitProjectBrain.Compat.EmbeddedAssemblies.Image(name) is { } image) references.Add(MetadataReference.CreateFromImage(image));
+        }
+        return references;
+    }
+#else
+    private static List<MetadataReference> RuntimeReferences() =>
+        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(p => MetadataReference.CreateFromFile(p)).Cast<MetadataReference>().ToList();
+#endif
+
     public static IReadOnlyList<string> Check(string body, string? revitApi)
     {
-        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Select(p => MetadataReference.CreateFromFile(p)).Cast<MetadataReference>().ToList();
+        var references = RuntimeReferences();
+        // The approved libraries and Octopus.dll (FastNoiseLite) beside octoskill.exe, as in Revit.
+        foreach (var path in ScriptLibraries.Paths(AppContext.BaseDirectory).Append(Path.Combine(AppContext.BaseDirectory, "Octopus.dll")).Where(File.Exists))
+            references.Add(MetadataReference.CreateFromFile(path));
         var full = revitApi is not null;
         if (full)
         {

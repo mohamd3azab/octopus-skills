@@ -22,10 +22,49 @@ public sealed record SkillManifest(
     string Entry,
     IReadOnlyList<string> Revit)
 {
+    /// <summary>"skill" or "tool" (docs/SKILLS_AND_TOOLS.md); missing means skill, so packages made before tools are unchanged.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Kind { get; init; }
+
+    /// <summary>A tool's ribbon icon, one short word. Only for a tool.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Icon { get; init; }
+
+    /// <summary>
+    /// A tool's own icon, drawn by the agent: SVG path data of simple lines in a 32 by 32 box (no fill, no colour). Octopus
+    /// draws it in the ribbon's colours like its other icons. Only for a tool; without it the tool shows the tool icon.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? IconPath { get; init; }
+
+    /// <summary>A tool's form. Only for a tool; when missing the form comes from inputSchema (ToolPackage.Fields).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<ToolField>? Fields { get; init; }
+
+    /// <summary>
+    /// True when a step of the skill needs the agent: judgement, reading a document or drawing, asking the person (owner,
+    /// 2026-11-30). Its steps are in the readme; My skills and the ribbon arrow then ask the agent instead of running it.
+    /// Missing means false, so packages made before stay as they were; older Octopus builds ignore it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NeedsAgent { get; init; }
+
+    [JsonIgnore] public bool IsTool => Kind == ToolPackage.Tool;
+
+    /// <summary>The Revit version a skill or tool saved now is recorded for: the running Revit's, set when Octopus starts
+    /// (BrainApplication). Outside Revit (octoskill, AI apps) Octopus's first supported version. docs/REVIT_VERSIONS.md</summary>
+    public static string CurrentRevit
+    {
+        get => currentRevit;
+        set { if (value is { Length: 4 } && value.All(char.IsAsciiDigit)) currentRevit = value; }
+    }
+    private static string currentRevit = "2025";
+
+    /// <summary>"Revit 2026" when the skill or tool was made only in other Revit versions than the running one, else null.
+    /// Said when its code fails here: Octopus adapts element ids by itself (ScriptPortability), not everything else.</summary>
+    public static string? OtherRevit(SkillManifest manifest) =>
+        manifest.Revit is { Count: > 0 } years && !years.Contains(CurrentRevit) ? "Revit " + string.Join(", ", years) : null;
+
     public static IReadOnlyList<string> Validate(SkillManifest? manifest)
     {
         if (manifest is null) return new[] { "The manifest must be a JSON object." };
         var problems = new List<string>();
+        problems.AddRange(ToolPackage.Problems(manifest));
         if (manifest.Format != 1) problems.Add("format must be 1.");
         if (manifest.Id is null || !Regex.IsMatch(manifest.Id, @"\A[a-z][a-z0-9.-]{2,63}\z") || manifest.Id.Contains(".."))
             problems.Add("id must be 3–64 lowercase letters, digits, hyphens or dots, start with a letter and contain no '..'.");
@@ -59,7 +98,33 @@ public sealed record SkillPackage(
     string? Readme,
     IReadOnlyDictionary<string, string> Examples,
     string ContentHash,
-    IReadOnlyDictionary<string, byte[]> Entries);
+    IReadOnlyDictionary<string, byte[]> Entries)
+{
+    public IReadOnlyList<PackagedRule> Rules { get; init; } = Array.Empty<PackagedRule>();
+    public IReadOnlyList<string> Warnings { get; init; } = Array.Empty<string>();
+}
+
+/// <summary>
+/// How a saved skill runs (owner, 2026-11-30): with Run alone (code, no step needing the agent), or through the agent
+/// (steps in its readme, code optional). Decided by code from the package, never by the agent's word alone.
+/// </summary>
+public static class SkillRunMode
+{
+    public static bool HasCode(SkillPackage package) => !string.IsNullOrWhiteSpace(package.Script);
+
+    /// <summary>Run works without the agent: the skill has code and no step that needs the agent. Tools always have code.</summary>
+    public static bool RunsAlone(SkillPackage package) => HasCode(package) && package.Manifest.NeedsAgent != true;
+
+    /// <summary>The request the person gives the agent for a skill that needs it.</summary>
+    public static string AgentRequest(SkillManifest manifest) =>
+        $"Apply my Octopus skill \"{manifest.Name}\" (id {manifest.Id}, version {manifest.Version}) here: read_skill for its steps, " +
+        "follow them with Octopus tools, and ask me where a step needs me.";
+
+    /// <summary>What run_skill returns for a skill without code: its steps, for the agent to follow.</summary>
+    public static string StepsForAgent(SkillPackage package) =>
+        "This skill has no code: it is steps for you to follow. Do them with Octopus tools (and run_query / run_modify for any " +
+        "computed part), asking the person where a step needs them. Steps:\n" + (package.Readme ?? "");
+}
 
 public sealed record SkillPackageResult(SkillPackage? Package, IReadOnlyList<string> Problems)
 {
@@ -99,15 +164,23 @@ public static class SkillPackageReader
 
     private static SkillPackageResult ReadStream(Stream stream)
     {
+        var (entries, problems) = ReadArchive(stream);
+        return FromEntries(entries, problems);
+    }
+
+    internal static (Dictionary<string, byte[]> Entries, List<string> Problems) ReadArchive(Stream stream)
+    {
+        var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         try
         {
             var problems = new List<string>();
             if (stream.Length > MaxFileBytes) problems.Add("The package file exceeds 1 MB.");
             // Oversized archives are never opened or expanded.
-            if (problems.Count > 0) return new(null, problems);
+            if (problems.Count > 0)
+                return (entries, problems);
             using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-            if (zip.Entries.Count > MaxEntries) problems.Add("The package has more than 50 entries.");
-            var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            if (zip.Entries.Count > MaxEntries)
+                return (entries, new List<string> { "The package has more than 50 entries." });
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             long expandedBytes = 0;
             foreach (var entry in zip.Entries)
@@ -150,12 +223,78 @@ public static class SkillPackageReader
                     problems.Add($"Cannot read {entry.FullName}: {ex.Message}");
                 }
             }
-            return FromEntries(entries, problems);
+            return (entries, problems);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
-            return new(null, new[] { $"Cannot read package: {ex.Message}" });
+            return (entries, new List<string> { $"Cannot read package: {ex.Message}" });
         }
+    }
+
+    public static SkillPackageResult ReadFolder(string path)
+    {
+        if (!Directory.Exists(path)) return SkillPackageReader.Read(path);
+        var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var problems = new List<string>();
+        Visit(path);
+        var result = SkillPackageReader.FromEntries(entries, problems);
+        if (!result.Success) return result;
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var entry in result.Package!.Entries)
+            {
+                using var writer = zip.CreateEntry(entry.Key, CompressionLevel.Optimal).Open();
+                writer.Write(entry.Value);
+            }
+        return stream.Length <= SkillPackageReader.MaxFileBytes ? result :
+            new(null, new[] { "The package file exceeds 1 MB." });
+
+        void Visit(string directory)
+        {
+            if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            {
+                problems.Add("Symbolic links are not allowed: " + directory);
+                return;
+            }
+            foreach (var file in Directory.EnumerateFileSystemEntries(directory))
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                {
+                    problems.Add("Symbolic links are not allowed: " + file);
+                    continue;
+                }
+                if (Directory.Exists(file)) { Visit(file); continue; }
+                var name = Path.GetRelativePath(path, file).Replace(Path.DirectorySeparatorChar, '/');
+                if (entries.Count >= SkillPackageReader.MaxEntries)
+                {
+                    problems.Add("The package has more than 50 entries.");
+                    continue;
+                }
+                if (new FileInfo(file).Length > SkillPackageReader.MaxEntryBytes)
+                {
+                    problems.Add("Entry exceeds 256 KB: " + name);
+                    continue;
+                }
+                entries.Add(name, File.ReadAllBytes(file));
+            }
+        }
+    }
+
+
+    public static byte[] ToBytes(SkillPackage package) => ToArchive(package.Entries);
+
+    internal static byte[] ToArchive(IReadOnlyDictionary<string, byte[]> entries)
+    {
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true))
+        {
+            foreach (var entry in entries.OrderBy(e => e.Key, StringComparer.Ordinal))
+            {
+                using var output = zip.CreateEntry(entry.Key, CompressionLevel.Optimal).Open();
+                output.Write(entry.Value);
+            }
+        }
+        return stream.ToArray();
     }
 
     public static string ContentHash(IEnumerable<KeyValuePair<string, byte[]>> entries)
@@ -252,8 +391,16 @@ public static class SkillPackageReader
             catch (JsonException ex) { problems.Add($"Invalid example JSON {entry.Key}: {ex.Message}"); }
         }
         if (problems.Count > 0) return new(null, problems.Distinct().ToArray());
+        IReadOnlyList<PackagedRule> rules = Array.Empty<PackagedRule>();
+        var warnings = new List<string>();
+        if (entries.TryGetValue("rules.json", out var ruleBytes))
+        {
+            try { rules = PackagedRule.Read(ruleBytes); }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or DecoderFallbackException)
+            { warnings.Add("rules.json was refused; the rest of the package is usable. " + ex.Message); }
+        }
         return new(new(manifest!, script!, readme, examples, ContentHash(entries),
-            entries.ToDictionary(e => e.Key, e => e.Value.ToArray(), StringComparer.Ordinal)), Array.Empty<string>());
+            entries.ToDictionary(e => e.Key, e => e.Value.ToArray(), StringComparer.Ordinal)) { Rules = rules, Warnings = warnings }, Array.Empty<string>());
 
         string? Text(string path, byte[] bytes)
         {
@@ -295,6 +442,8 @@ public static class SkillPackageReader
 public sealed record SkillOrigin(string Source, string? ImportedFrom, string ContentHash, DateTimeOffset SavedAt, bool Reviewed = false)
 {
     public string? Signature { get; init; }
+    public string? Author { get; init; }
+    public string? SharedLabel { get; init; }
 }
 public sealed record SkillLibraryItem(SkillPackage Package, SkillOrigin Origin)
 {
@@ -316,7 +465,7 @@ public sealed class SkillLibrary
     });
 
     public string Root { get; }
-    public static SkillLibrary Default => new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RevitProjectBrain", "skills"));
+    public static SkillLibrary Default => new(OctopusPaths.In("skills"));
 
     private string StorageRoot => OperatingSystem.IsWindows() && !Root.StartsWith(@"\\?\", StringComparison.Ordinal)
         ? Root.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + Root[2..] : @"\\?\" + Root
@@ -324,8 +473,10 @@ public sealed class SkillLibrary
 
     public SkillLibrary(string root) => Root = Path.GetFullPath(root);
 
+    /// <param name="madeFrom">Set when the package is made from another one whose content was not checked here (a tool
+    /// made from an imported skill): the new package is then recorded as imported from it, so it stays Unverified.</param>
     public SkillPackageResult Save(SkillManifest manifest, string script, string? readme = null,
-        IReadOnlyDictionary<string, string>? examples = null, bool overwrite = false)
+        IReadOnlyDictionary<string, string>? examples = null, bool overwrite = false, string? author = null, string? madeFrom = null, IReadOnlyList<PackagedRule>? rules = null)
     {
         var problems = SkillManifest.Validate(manifest);
         if (problems.Count > 0) return new(null, problems);
@@ -341,11 +492,12 @@ public sealed class SkillLibrary
                 return new(null, new[] { "Example paths must be examples/*.json." });
             entries.Add(example.Key, Encoding.UTF8.GetBytes(example.Value));
         }
-        return Install(SkillPackageReader.FromEntries(entries), "local", null, overwrite);
+        if (rules is { Count: > 0 }) entries.Add("rules.json", JsonSerializer.SerializeToUtf8Bytes(rules, SkillPackageReader.Json));
+        return Install(SkillPackageReader.FromEntries(entries), madeFrom is null ? "local" : "imported", madeFrom, overwrite, author: author ?? Environment.UserName);
     }
 
     public SkillPackageResult Import(string path, bool overwrite = false, string? signature = null) =>
-        Install(SkillPackageReader.Read(path), "imported", Path.GetFileName(path), overwrite, signature);
+        Install((Directory.Exists(path) ? SkillPackageReader.ReadFolder(path) : SkillPackageReader.Read(path)), "imported", Path.GetFileName(path), overwrite, signature);
 
     public IReadOnlyList<SkillLibraryItem> List()
     {
@@ -400,7 +552,7 @@ public sealed class SkillLibrary
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private SkillPackageResult Install(SkillPackageResult result, string source, string? importedFrom, bool overwrite, string? signature = null)
+    private SkillPackageResult Install(SkillPackageResult result, string source, string? importedFrom, bool overwrite, string? signature = null, string? author = null)
     {
         if (!result.Success) return result;
         var package = result.Package!;
@@ -432,7 +584,7 @@ public sealed class SkillLibrary
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllBytes(path, entry.Value);
             }
-            var origin = new SkillOrigin(source, importedFrom, package.ContentHash, DateTimeOffset.UtcNow) { Signature = signature };
+            var origin = new SkillOrigin(source, importedFrom, package.ContentHash, DateTimeOffset.UtcNow) { Signature = signature, Author = author };
             File.WriteAllText(Path.Combine(staging, "origin.json"), JsonSerializer.Serialize(origin, SkillPackageReader.Json));
             var publisher = Path.GetDirectoryName(destination)!;
             Directory.CreateDirectory(publisher);
@@ -492,7 +644,7 @@ public sealed class SkillLibrary
             var origin = JsonSerializer.Deserialize<SkillOrigin>(File.ReadAllText(originPath), SkillPackageReader.Json);
             var manifest = result.Package!.Manifest;
             if (origin is null || origin.Source is not ("local" or "imported") ||
-                origin.ContentHash != result.Package.ContentHash || Path.GetFileName(path) != manifest.Version ||
+                Path.GetFileName(path) != manifest.Version ||
                 Path.GetFileName(Path.GetDirectoryName(path)) != manifest.Id) return null;
             return new(result.Package, origin with { Reviewed = false });
         }

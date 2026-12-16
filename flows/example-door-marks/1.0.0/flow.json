@@ -1,0 +1,65 @@
+{
+  "format": "octoflow",
+  "version": 1,
+  "id": "example-door-marks",
+  "name": "Doors without a Mark, to Excel",
+  "description": "When you press Run, lists the doors that have no Mark, by level, and writes them to a CSV file for Excel. It reads only.",
+  "author": "Octopus",
+  "builtBy": "person",
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "trigger",
+      "title": "Manual button",
+      "parents": [],
+      "changes": "none",
+      "config": {
+        "action": "Manual button",
+        "sub": "Run from Octopus"
+      }
+    },
+    {
+      "id": "n2",
+      "kind": "tool",
+      "title": "Doors without a Mark",
+      "parents": [
+        "n1"
+      ],
+      "changes": "none",
+      "config": {
+        "action": "query_elements",
+        "tool": "query_elements",
+        "sub": "query_elements",
+        "input": {
+          "categories": [
+            "Doors"
+          ],
+          "where": [
+            {
+              "field": "Mark",
+              "op": "empty"
+            }
+          ],
+          "group_by": [
+            "level"
+          ],
+          "limit": 0
+        }
+      }
+    },
+    {
+      "id": "n3",
+      "kind": "output",
+      "title": "Export Excel",
+      "parents": [
+        "n2"
+      ],
+      "changes": "none",
+      "config": {
+        "action": "Export Excel",
+        "format": "csv",
+        "sub": "Doors without a Mark"
+      }
+    }
+  ]
+}

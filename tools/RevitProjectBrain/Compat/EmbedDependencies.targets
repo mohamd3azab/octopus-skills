@@ -1,0 +1,17 @@
+<Project>
+  <!-- One-file programs on .NET Framework 4.8 (OctopusMcp.exe, the setup): the libraries the program copies beside
+       itself are put inside it as "embedded/<name>.dll" resources, and Compat/EmbeddedAssemblies.cs loads them from
+       there. Only the .exe ships; it needs no .config file. docs/REVIT_VERSIONS.md -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Compile Include="$(MSBuildThisFileDirectory)EmbeddedAssemblies.cs" Link="Compat/EmbeddedAssemblies.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+  </PropertyGroup>
+  <!-- Libraries only: translated messages (a culture subfolder each, as Roslyn has) stay out; English is built in. -->
+  <Target Name="EmbedDependencies" AfterTargets="ResolveReferences" BeforeTargets="PrepareResources" Condition="'$(TargetFramework)' == 'net48'">
+    <ItemGroup>
+      <EmbeddedResource Include="@(ReferenceCopyLocalPaths)" Condition="'%(Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''" LogicalName="embedded/%(Filename)%(Extension)" WithCulture="false" Type="Non-Resx" />
+    </ItemGroup>
+  </Target>
+</Project>

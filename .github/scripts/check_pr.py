@@ -1,4 +1,4 @@
-﻿"""Validate skill-only pull requests using the maintainer's CLI checkout."""
+﻿"""Validate contribution pull requests (skills, flows, agents) using the maintainer's CLI checkout."""
 import io
 import json
 import os
@@ -7,6 +7,9 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+
+# Each kind's folder holds <id>/<version>/ with this file; the CLI checks the rest.
+KINDS = {"skills": "skill.json", "flows": "flow.json", "agents": "agent.json"}
 
 
 def main():
@@ -17,14 +20,14 @@ def main():
     versions, problems = set(), []
     for name in filter(None, names):
         parts = pathlib.PurePosixPath(name).parts
-        if not parts or parts[0] != "skills":
+        if not parts or parts[0] not in KINDS:
             problems.append(
                 f"Disallowed pull request path: {name}. "
-                "Tool and workflow changes come only from maintainers on main."
+                "Contributions go in skills/, flows/ or agents/; tool and workflow changes come only from maintainers on main."
             )
             continue
         if len(parts) < 4:
-            problems.append(f"Invalid skill version path: {name}")
+            problems.append(f"Invalid version path: {name}")
             continue
         versions.add("/".join(parts[:3]))
 
@@ -40,7 +43,7 @@ def main():
         if prior:
             problems.append(f"Published version is immutable: {folder}. Submit a new version.")
             continue
-        # Inspect proposed skills separately; tools and this checker stay at the base revision.
+        # Inspect proposed contributions separately; tools and this checker stay at the base revision.
         archive = subprocess.check_output(["git", "archive", "--format=zip", head, "--", folder])
         with tempfile.TemporaryDirectory(prefix="octopus-pr-") as temporary:
             with zipfile.ZipFile(io.BytesIO(archive)) as package:
@@ -49,15 +52,18 @@ def main():
                     continue
                 package.extractall(temporary)
             path = pathlib.Path(temporary) / folder
+            kind = pathlib.PurePosixPath(folder).parts[0]
             try:
-                manifest = json.loads((path / "skill.json").read_text(encoding="utf-8-sig"))
-                if manifest.get("id") != path.parent.name or manifest.get("version") != path.name:
+                manifest = json.loads((path / KINDS[kind]).read_text(encoding="utf-8-sig"))
+                if kind == "skills" and (manifest.get("id") != path.parent.name or manifest.get("version") != path.name):
                     problems.append(f"Folder id/version does not match manifest: {folder}")
+                if kind == "flows" and manifest.get("id") != path.parent.name:
+                    problems.append(f"The flow's id must be its folder's name: {folder}")
             except (OSError, ValueError, AttributeError) as ex:
                 problems.append(f"{folder}: {ex}")
             result = subprocess.run(["dotnet", str(cli), "validate", str(path)])
             if result.returncode:
-                problems.append(f"Skill validation failed: {folder}")
+                problems.append(f"Validation failed: {folder}")
     for problem in problems:
         print(problem, file=sys.stderr)
     return 1 if problems else 0
