@@ -1,6 +1,10 @@
 # Contributing a skill
 
-Use your AI app with Octopus MCP to develop a small C# method body against an open model. Test it through Octopus's query or modify workflow, review its effects and approval preview, and keep its code and limitations. Domain counts, room associations and quantities continue to use programmed Octopus skills.
+Octopus is a layer above engineering programs (Revit, AutoCAD, and Rhino with Grasshopper today). This repository takes
+skills, flows and agents. **Skills are C# scripts that run in Revit**, and the Octopus beta can install them now. Flows
+chain steps across the programs; flows and agents need Octopus Flow, which is not in the beta yet.
+
+Use your AI app with Octopus MCP to develop a small C# method body against an open Revit model. Test it through Octopus's query or modify workflow, review its effects and approval preview, and keep its code and limitations. Domain counts, room associations and quantities continue to use programmed Octopus skills.
 
 Add a new, unpacked version:
 

@@ -1,23 +1,27 @@
-﻿# Octopus marketplace
+# Octopus marketplace
 
-The marketplace of Octopus, the Engineering Intelligence & Execution Layer. It holds four kinds of work that people
-build with Octopus and share:
+Octopus is a layer above engineering programs. It runs the work, the project's knowledge and the execution between them,
+with the AI model the person chooses. Today it works in Revit, AutoCAD, and Rhino with Grasshopper:
+[mohamdazab.com/octopus](https://mohamdazab.com/octopus/).
 
-- **Skills and tools** (`skills/<id>/<version>/`): C# scripts with their manifest, guidance and example inputs.
-- **Flows** (`flows/<id>/<version>/flow.json`): chains of steps across Revit, Rhino, Grasshopper and AutoCAD.
-- **Agents** (`agents/<id>/<version>/agent.json`): standing agents that read a model on a schedule or after each Sync
-  and report what changed. They only read.
+This repository is its open marketplace: work that people build with Octopus and share. Everyone can read the source of
+everything in it.
+
+| Kind | What it is | Where it works today |
+|---|---|---|
+| **Skills and tools** (`skills/<id>/<version>/`) | C# scripts for Revit, with their manifest, guidance and example inputs | In the Octopus beta: **My skills → Browse catalog** |
+| **Flows** (`flows/<id>/<version>/flow.json`) | Chains of steps across Revit, Rhino, Grasshopper and AutoCAD | With Octopus Flow, which is not in the beta yet |
+| **Agents** (`agents/<id>/<version>/agent.json`) | Standing agents that read a model on a schedule or after each Sync and report what changed; they only read | With Octopus Flow, which is not in the beta yet |
 
 Published versions are immutable. The owner reviews and merges contributions; GitHub Pages then publishes them and
 signs each one. Octopus installs only what carries a valid signature, after checking the content's hash.
 
-In Octopus: **Marketplace** in Octopus Flow lists all four kinds; **My skills → Browse catalog** in Revit lists skills
-and tools; an AI app finds them with `search_catalog` and installs them with `install_skill`. An installed agent is off
-until the person turns it on; a flow runs only when the person presses Run; a skill or tool follows the person's
-approval setting.
+A skill or tool follows the person's approval setting when it runs. AI apps find skills with `search_catalog` and install
+them with `install_skill`. In Octopus Flow, an installed agent is off until the person turns it on, and a flow runs only
+when the person presses Run.
 
-To contribute, see CONTRIBUTING.md. In Octopus Flow, **Marketplace → Share yours** prepares the folder of your own flow
-or agent, without your project, your words or its history.
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md). A skill can be written and shared today. Flows and agents are
+prepared in Octopus Flow, with **Marketplace → Share yours**, without your project, your words or its history.
 
 Build the tool with .NET 8:
 
@@ -36,3 +40,6 @@ uses ECDSA P-256 / SHA-256 and IEEE P1363 signatures, over `octoskill-v1:`, `oct
 followed by `<id>@<version>:<content hash>`.
 
 License: MIT (see LICENSE). By opening a pull request you agree that your contribution is published under the MIT license.
+
+Autodesk, Revit and AutoCAD are trademarks of Autodesk, Inc. Rhino and Grasshopper are trademarks of Robert McNeel &
+Associates. Octopus is an independent product and is not made or endorsed by them.
