@@ -1,6 +1,7 @@
 name: Validate contributions
 on:
-  pull_request_target:
+  # Not pull_request_target: GitHub refuses it in public repositories, and this check needs no secret and no right to write.
+  pull_request:
     branches: [main]
 permissions:
   contents: read
