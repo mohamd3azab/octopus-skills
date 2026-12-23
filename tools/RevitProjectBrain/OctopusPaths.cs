@@ -17,9 +17,32 @@ public static class OctopusPaths
     public const string LegacyFolderName = "RevitProjectBrain";
     private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     /// <summary>%LOCALAPPDATA%\Octopus: every file Octopus writes on this computer goes here.</summary>
+#if DEBUG
+    // A developer's build can be tried with data of its own, away from the person's: set OCTOPUS_DATA to a folder. Never in a shipped build.
+    private static string? Own => Environment.GetEnvironmentVariable("OCTOPUS_DATA") is { Length: > 0 } own ? own : null;
+    public static string Data => Own ?? Path.Combine(Local, FolderName);
+#else
     public static string Data => Path.Combine(Local, FolderName);
+#endif
     /// <summary>%LOCALAPPDATA%\RevitProjectBrain: the old place. Read only by the migration; never deleted.</summary>
+#if DEBUG
+    // With data of its own there is no old place either: the migration would move the person's real old folder into it.
+    public static string Legacy => Own is { } own ? own + "-" + LegacyFolderName : Path.Combine(Local, LegacyFolderName);
+#else
     public static string Legacy => Path.Combine(Local, LegacyFolderName);
+#endif
+    /// <summary>Documents\Octopus: what the person may open by themselves: results, scenes and the homes of projects (docs/PROJECTS.md).</summary>
+#if DEBUG
+    // A developer's build with data of its own has documents of its own too, so it never writes a project into the person's.
+    public static string Documents => Own is { } own ? own + "-Documents" : OwnDocuments;
+    public static string Projects => Own is { } own ? own + "-Projects" : OwnProjects;
+#else
+    public static string Documents => OwnDocuments;
+    /// <summary>%USERPROFILE%\Octopus: what Octopus suggests for projects when Documents is in OneDrive. Nothing is there until the person says so.</summary>
+    public static string Projects => OwnProjects;
+#endif
+    private static string OwnProjects => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), FolderName);
+    private static string OwnDocuments => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), FolderName);
     /// <summary>A path inside <see cref="Data"/>, for example In("skills") or In("mcp", "enabled").</summary>
     public static string In(params string[] parts) => Path.Combine([Data, .. parts]);
     /// <summary>The MCP folder at the old place, kept so AI apps registered before the move keep working.</summary>

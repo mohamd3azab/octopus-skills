@@ -26,7 +26,8 @@ public static class ScriptCostCheck
     {
         ["ViewByView"] = "a FilteredElementCollector on a view, repeated for many views. Revit computes every view it is asked about (the status bar shows them loading one after another), " +
             "which takes minutes on a large model and cannot be stopped. For the views on a sheet use ctx.SheetViews() (or sheet.GetAllViewports() and each Viewport's ViewId) and read only those; " +
-            "for view-specific elements in many views use one collector over the document (OfCategory or OfClass) and group by OwnerViewId; for saved rooms and contents use ctx.Brain.",
+            "for view-specific elements in many views use one collector over the document (OfCategory or OfClass) and group by OwnerViewId; for saved rooms and contents use ctx.Brain. " +
+            "Which views are on which sheets, each view's level, template and the rooms it shows: the model_map tool answers it without a script.",
         ["RegenerateInLoop"] = "Regenerate (or RefreshActiveView) inside a loop. Each call recomputes the whole model, which takes minutes on a large one. " +
             "Revit regenerates by itself when the script ends: call it at most once, after the loop, and only when a later line reads geometry that changed.",
         ["WholeModel"] = "a FilteredElementCollector over the whole model without OfClass or OfCategory, so Revit reads every element before your conditions run. " +

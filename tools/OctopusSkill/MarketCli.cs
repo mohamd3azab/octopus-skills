@@ -6,18 +6,21 @@ using RevitProjectBrain;
 namespace OctopusSkill;
 
 /// <summary>
-/// The marketplace's flows and agents in the catalog's repository (docs/MARKETPLACE.md): one folder per version,
-/// flows/&lt;id&gt;/&lt;version&gt;/flow.json and agents/&lt;id&gt;/&lt;version&gt;/agent.json, each with an optional README.md.
+/// The marketplace's flows, agents and outside MCP servers in the catalog's repository (docs/MARKETPLACE.md): one folder per
+/// version, flows/&lt;id&gt;/&lt;version&gt;/flow.json, agents/…/agent.json and servers/…/server.json, each with an optional README.md.
 /// Checks a folder, and packs, signs and lists every version for index.json.
 /// </summary>
 public static class MarketCli
 {
-    public const string FlowFile = "flow.json";
-    public const string AgentFile = "agent.json";
-    private const string Readme = "README.md";
+    public const string FlowFile = MarketEntries.FlowFile;
+    public const string AgentFile = MarketEntries.AgentFile;
+    public const string ServerFile = MarketEntries.ServerFile;
+    private const string Readme = MarketEntries.Readme;
     private static readonly Regex GoodVersion = new(@"^[0-9]+\.[0-9]+\.[0-9]+$", RegexOptions.CultureInvariant);
 
     public static bool IsFlow(string folder) => Directory.Exists(folder) && File.Exists(Path.Combine(folder, FlowFile));
+
+    public static bool IsServer(string folder) => Directory.Exists(folder) && File.Exists(Path.Combine(folder, ServerFile));
 
     public static bool IsAgent(string folder) => Directory.Exists(folder) && File.Exists(Path.Combine(folder, AgentFile));
 
@@ -36,14 +39,7 @@ public static class MarketCli
             throw new InvalidDataException(folder + ": flow.json is not a flow: " + ex.Message);
         }
         problems.AddRange(FlowRules.Problems(flow).Select(p => folder + ": " + p));
-        if (flow.Id != id)
-            problems.Add(folder + ": the flow's id must be its folder's name.");
-        if (string.IsNullOrWhiteSpace(flow.Author) || flow.Author!.Length > 80)
-            problems.Add(folder + ": author: 1 to 80 characters.");
-        if (string.IsNullOrWhiteSpace(flow.Description) || flow.Description!.Length > 600)
-            problems.Add(folder + ": description: 1 to 600 characters, what the flow does.");
-        if (flow.Project is not null || !string.IsNullOrWhiteSpace(flow.Request) || flow.History.Count > 0)
-            problems.Add(folder + ": a published flow carries no project, request or history. Octopus Flow's Share prepares it without them.");
+        problems.AddRange(MarketEntries.FlowProblems(flow, id).Select(p => folder + ": " + p));
         foreach (var node in flow.Nodes)
         {
             // C# steps run as an Octopus script with the step's input before the code (FlowEngine); Python is read by the reviewer.
@@ -85,14 +81,34 @@ public static class MarketCli
         return package;
     }
 
-    /// <summary>Every version under flows/ (or agents/), packed and signed into packages/, and its index entries.</summary>
-    public static List<object> Index(string? root, bool flows, string packages, string? keyVariable, List<string> problems)
+    /// <summary>
+    /// An outside MCP server's version folder, checked: a published package with its exact version or a public https address,
+    /// the names of its keys and its tools. The program itself is not here and is not checked: the reviewer is told so.
+    /// </summary>
+    public static ServerPackage ReadServer(string folder, List<string> problems)
+    {
+        var (id, version) = Identity(folder, ServerFile, problems);
+        try
+        {
+            var contribution = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, ServerFile))) as JsonObject
+                ?? throw new InvalidDataException(folder + ": server.json must be a JSON object.");
+            return ServerPackage.FromContribution(id, version, contribution);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            throw new InvalidDataException(folder + ": " + ex.Message);
+        }
+    }
+
+    /// <summary>Every version under flows/, agents/ or servers/, packed and signed into packages/, and its index entries.</summary>
+    /// <param name="kind">"flows", "agents" or "servers".</param>
+    public static List<object> Index(string? root, string kind, string packages, string? keyVariable, List<string> problems)
     {
         var entries = new List<object>();
         if (root is null || !Directory.Exists(root))
             return entries;
         if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("The " + (flows ? "flows" : "agents") + " root cannot be a symbolic link.");
+            throw new InvalidDataException("The " + kind + " root cannot be a symbolic link.");
         foreach (var id in Directory.EnumerateDirectories(root).OrderBy(d => d, StringComparer.Ordinal))
         {
             if ((File.GetAttributes(id) & FileAttributes.ReparsePoint) != 0)
@@ -105,8 +121,10 @@ public static class MarketCli
                 var before = problems.Count;
                 try
                 {
-                    if (flows)
+                    if (kind == "flows")
                         entries.Add(FlowEntry(ReadFlow(version, null, problems), packages, keyVariable, problems.Count == before));
+                    else if (kind == "servers")
+                        entries.Add(ServerEntry(ReadServer(version, problems), packages, keyVariable, problems.Count == before));
                     else
                         entries.Add(AgentEntry(ReadAgent(version, null, problems), packages, keyVariable, problems.Count == before));
                 }
@@ -121,61 +139,29 @@ public static class MarketCli
 
     private static object FlowEntry(FlowPackage package, string packages, string? keyVariable, bool good)
     {
-        var flow = package.ReadFlow();
-        var trigger = flow.Nodes.Where(n => n.Kind == "trigger").Select(n => FlowTrigger.From(flow, n)).FirstOrDefault();
         var signature = keyVariable is null || !good ? null : SkillSigning.SignMessage(FlowPackage.SignatureMessage(package.Manifest), keyVariable);
         var published = signature is null ? package : package.WithSignature(signature);
         if (good)
             File.WriteAllBytes(Path.Combine(packages, package.FileName), published.ToBytes());
-        return new
-        {
-            package.Manifest.Id,
-            package.Manifest.Name,
-            package.Manifest.Version,
-            package.Manifest.Author,
-            Description = flow.Description ?? "",
-            Kinds = flow.Nodes.Select(n => n.Kind).Distinct(StringComparer.Ordinal).ToArray(),
-            Tools = flow.Nodes.Select(n => n.Text("tool").Trim()).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToArray(),
-            ChangesModel = flow.Nodes.Any(n => n.Changes != "none"),
-            Steps = flow.Nodes.Select(n => Line(n.Title.Trim().Length > 0 ? n.Title : n.Kind)).Take(50).ToArray(),
-            Trigger = trigger?.Kind.ToString() ?? "Manual",
-            Schedule = trigger?.Schedule ?? "",
-            package.Manifest.ContentHash,
-            Signature = signature,
-            Package = "packages/" + package.FileName,
-        };
+        return MarketEntries.Entry(package, signature);
     }
 
     private static object AgentEntry(AgentPackage package, string packages, string? keyVariable, bool good)
     {
-        var definition = package.ReadDefinition();
         var signature = keyVariable is null || !good ? null : SkillSigning.SignMessage(AgentPackage.SignatureMessage(package.Manifest), keyVariable);
         var published = signature is null ? package : package.WithSignature(signature);
         if (good)
             File.WriteAllBytes(Path.Combine(packages, package.FileName), published.ToBytes());
-        return new
-        {
-            package.Manifest.Id,
-            package.Manifest.Name,
-            package.Manifest.Version,
-            package.Manifest.Author,
-            package.Manifest.Description,
-            Schedule = definition["schedule"] is JsonValue s && s.TryGetValue<string>(out var cron) ? cron : "",
-            AfterSync = definition["afterSync"] is JsonValue a && a.TryGetValue<bool>(out var sync) && sync,
-            Tools = package.Tools(),
-            Steps = definition["calls"]!.AsArray().Select(c => Line(c?["input"]?["title"] is JsonValue title &&
-                title.TryGetValue<string>(out var said) && said.Trim().Length > 0 ? said : c?["tool"]?.ToString() ?? "")).ToArray(),
-            package.Manifest.ContentHash,
-            Signature = signature,
-            Package = "packages/" + package.FileName,
-        };
+        return MarketEntries.Entry(package, signature);
     }
 
-    /// <summary>One line for the index: trimmed, at most 200 characters.</summary>
-    private static string Line(string text)
+    private static object ServerEntry(ServerPackage package, string packages, string? keyVariable, bool good)
     {
-        var line = text.Trim();
-        return line.Length <= 200 ? line : line.Substring(0, 199) + "…";
+        var signature = keyVariable is null || !good ? null : SkillSigning.SignMessage(ServerPackage.SignatureMessage(package.Manifest), keyVariable);
+        var published = signature is null ? package : package.WithSignature(signature);
+        if (good)
+            File.WriteAllBytes(Path.Combine(packages, package.FileName), published.ToBytes());
+        return MarketEntries.Entry(package, signature);
     }
 
     /// <summary>The id and version a folder's path gives (…/&lt;id&gt;/&lt;version&gt;), and only the files a version may hold.</summary>

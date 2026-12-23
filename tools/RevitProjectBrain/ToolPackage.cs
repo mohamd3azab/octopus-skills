@@ -2,6 +2,7 @@ using System.IO;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 namespace RevitProjectBrain;
 
@@ -255,9 +256,16 @@ public static class ToolPackage
 /// <summary>The portable fields of LearnedRule. No project notes, evidence, room objects or author-log payloads.</summary>
 public sealed record PackagedRule(string Id, string Kind, string Category, string NameHas, IReadOnlyList<string> RoomWords, int Count = 1)
 {
+    // Kind Value only (ValueCheck): what must be true of each element, and which elements it is about. Null otherwise.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ValueCheck? Must { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<ValueCheck>? Where { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Level { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Type { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public string Sentence => Kind switch
     {
+        "Value" => $"Every {What}{ValueCheck.Scope(Where, Level, Type)}: {Must?.Sentence}.",
         "MustBeIn" => $"Every {What} is in a room named {Rooms}.",
         "MustContain" => $"Every room named {Rooms} has at least {Count} {What}.",
         "MustNotContain" => $"No room named {Rooms} has {What}.",
@@ -275,7 +283,7 @@ public sealed record PackagedRule(string Id, string Kind, string Category, strin
         {
             if (item.ValueKind != System.Text.Json.JsonValueKind.Object) throw new InvalidDataException("Every rules.json entry must be a rule object.");
             var fields = item.EnumerateObject().ToArray();
-            if (fields.GroupBy(p => p.Name).Any(g => g.Count() > 1) || fields.Any(p => p.Name is not ("id" or "kind" or "category" or "nameHas" or "roomWords" or "count" or "origin")))
+            if (fields.GroupBy(p => p.Name).Any(g => g.Count() > 1) || fields.Any(p => p.Name is not ("id" or "kind" or "category" or "nameHas" or "roomWords" or "count" or "origin" or "must" or "where" or "level" or "type")))
                 throw new InvalidDataException("rules.json contains duplicate or unsupported fields; project data is not a rule.");
             string Text(string key, bool required = true)
             {
@@ -283,6 +291,13 @@ public sealed record PackagedRule(string Id, string Kind, string Category, strin
                 return v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString()! : throw new InvalidDataException($"rules.json rule needs '{key}' as text.");
             }
             var id = Text("id"); var kind = Text("kind"); var category = Text("category"); var name = Text("nameHas", false);
+            if (kind == "Value")
+            {
+                if (string.IsNullOrWhiteSpace(id) || !ids.Add(id) || string.IsNullOrWhiteSpace(category)) throw new InvalidDataException("rules.json contains an invalid rule: check its identity, kind and category.");
+                rules.Add(ReadValue(item, new(id, kind, category, name, [])));
+                continue;
+            }
+            if (fields.Any(p => p.Name is "must" or "where" or "level" or "type")) throw new InvalidDataException("rules.json: must, where, level and type belong to kind Value.");
             if (!item.TryGetProperty("roomWords", out var words) || words.ValueKind != System.Text.Json.JsonValueKind.Array || words.EnumerateArray().Any(w => w.ValueKind != System.Text.Json.JsonValueKind.String))
                 throw new InvalidDataException("rules.json needs roomWords as a list of words.");
             var roomWords = words.EnumerateArray().Select(w => w.GetString()!).ToArray();
@@ -294,5 +309,23 @@ public sealed record PackagedRule(string Id, string Kind, string Category, strin
             rules.Add(new(id, kind, category, name, roomWords, count));
         }
         return rules;
+    }
+
+    /// <summary>The value part of a rule of kind Value, read as strictly as the rest of the package.</summary>
+    private static PackagedRule ReadValue(System.Text.Json.JsonElement item, PackagedRule rule)
+    {
+        var problems = new List<string>();
+        var must = item.TryGetProperty("must", out var asked) ? ValueCheck.Read(asked, "must", problems) : null;
+        var where = new List<ValueCheck>();
+        if (item.TryGetProperty("where", out var list))
+        {
+            if (list.ValueKind != System.Text.Json.JsonValueKind.Array) throw new InvalidDataException("rules.json where must be a list of checks.");
+            foreach (var one in list.EnumerateArray())
+                if (ValueCheck.Read(one, "where", problems) is { } check) where.Add(check);
+        }
+        string? Words(string key) => item.TryGetProperty(key, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String && v.GetString() is { Length: > 0 } text ? text : null;
+        if (problems.Count == 0) problems.AddRange(ValueCheck.Problems(must, where));
+        if (problems.Count > 0) throw new InvalidDataException("rules.json contains an invalid rule: " + string.Join(" ", problems));
+        return rule with { Must = must, Where = where.Count > 0 ? where : null, Level = Words("level"), Type = Words("type") };
     }
 }

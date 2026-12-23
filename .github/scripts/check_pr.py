@@ -1,4 +1,4 @@
-﻿"""Validate contribution pull requests (skills, flows, agents) using the maintainer's CLI checkout."""
+﻿"""Validate contribution pull requests (skills, flows, agents, servers) using the maintainer's CLI checkout."""
 import io
 import json
 import os
@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 # Each kind's folder holds <id>/<version>/ with this file; the CLI checks the rest.
-KINDS = {"skills": "skill.json", "flows": "flow.json", "agents": "agent.json"}
+KINDS = {"skills": "skill.json", "flows": "flow.json", "agents": "agent.json", "servers": "server.json"}
 
 
 def main():
@@ -23,7 +23,7 @@ def main():
         if not parts or parts[0] not in KINDS:
             problems.append(
                 f"Disallowed pull request path: {name}. "
-                "Contributions go in skills/, flows/ or agents/; tool and workflow changes come only from maintainers on main."
+                "Contributions go in skills/, flows/, agents/ or servers/; tool and workflow changes come only from maintainers on main."
             )
             continue
         if len(parts) < 4:

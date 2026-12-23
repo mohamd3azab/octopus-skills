@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
 
@@ -11,7 +13,8 @@ namespace RevitProjectBrain.Scripts;
 public static class ScriptCompilerEntry
 {
     // Reading a reference assembly costs time; Revit's and the framework's do not change during a session.
-    private static readonly ConcurrentDictionary<string, MetadataReference> References = new(StringComparer.OrdinalIgnoreCase);
+    // Null: the file is not a .NET assembly, so it is left out.
+    private static readonly ConcurrentDictionary<string, MetadataReference?> References = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Compiles and checks a script body. Returns JSON: {"ok":bool,"errors":[{line,column,id,message}],
@@ -21,7 +24,9 @@ public static class ScriptCompilerEntry
     public static string Compile(string body, string contextTypeName, string[] usings, string[] referencePaths, out byte[]? image)
     {
         var references = referencePaths.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(path => References.GetOrAdd(path, p => MetadataReference.CreateFromFile(p))).ToArray();
+            .Select(path => References.GetOrAdd(path, ReadReference))
+            .OfType<MetadataReference>()
+            .ToArray();
         var result = ScriptCompiler.Compile(body, contextTypeName, usings, references);
         image = result.AssemblyImage;
         return JsonSerializer.Serialize(new
@@ -35,5 +40,26 @@ public static class ScriptCompilerEntry
             adapted = result.Adapted,
             costs = result.Costs.Select(c => new { kind = c.Kind, text = c.Text, line = c.Line, target = c.Target }),
         });
+    }
+
+    private static MetadataReference? ReadReference(string path) =>
+        IsAssembly(path) ? MetadataReference.CreateFromFile(path) : null;
+
+    /// <summary>
+    /// Whether a file is a .NET assembly. A host may list its whole folder as platform assemblies, native programs
+    /// included (AutoCAD 2025: slidelib.exe, QtWebEngineProcess.exe), and one of those fails every script with CS0009.
+    /// </summary>
+    private static bool IsAssembly(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        try
+        {
+            using var image = new PEReader(file);
+            return image.HasMetadata && image.GetMetadataReader().IsAssembly;
+        }
+        catch (BadImageFormatException)
+        {
+            return false; // not a program file at all: nothing a script could use
+        }
     }
 }

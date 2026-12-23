@@ -44,6 +44,12 @@ public sealed record SkillManifest(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NeedsAgent { get; init; }
 
+    /// <summary>
+    /// "project" or "family": the kind of document it was saved in (SkillPlace). The ribbon arrows show it only there.
+    /// Missing on skills saved before 2026-12-18, which fit both; older Octopus builds ignore it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? MadeFor { get; init; }
+
     [JsonIgnore] public bool IsTool => Kind == ToolPackage.Tool;
 
     /// <summary>The Revit version a skill or tool saved now is recorded for: the running Revit's, set when Octopus starts
@@ -65,6 +71,7 @@ public sealed record SkillManifest(
         if (manifest is null) return new[] { "The manifest must be a JSON object." };
         var problems = new List<string>();
         problems.AddRange(ToolPackage.Problems(manifest));
+        if (SkillPlace.Problem(manifest.MadeFor) is { } place) problems.Add(place);
         if (manifest.Format != 1) problems.Add("format must be 1.");
         if (manifest.Id is null || !Regex.IsMatch(manifest.Id, @"\A[a-z][a-z0-9.-]{2,63}\z") || manifest.Id.Contains(".."))
             problems.Add("id must be 3–64 lowercase letters, digits, hyphens or dots, start with a letter and contain no '..'.");
@@ -90,6 +97,26 @@ public sealed record SkillManifest(
             else if (value.Length > limit) problems.Add($"{field} must be at most {limit} characters.");
         }
     }
+}
+
+/// <summary>
+/// Whether a saved skill or tool was made for a project or a family (roadmap: Octopus inside the family editor, step 2).
+/// Recorded when it is saved, from the document in front of the person; missing on skills saved before, which fit both.
+/// Plain code, tested without Revit.
+/// </summary>
+public static class SkillPlace
+{
+    public const string Project = "project";
+    public const string Family = "family";
+
+    public static string Of(bool family) => family ? Family : Project;
+
+    /// <summary>A skill fits the open document when it was made for that kind of document, or was saved before this was recorded.</summary>
+    public static bool Fits(SkillManifest manifest, bool family) =>
+        manifest.MadeFor is null || manifest.MadeFor == Of(family);
+
+    public static string? Problem(string? madeFor) =>
+        madeFor is null or Project or Family ? null : "madeFor must be project or family.";
 }
 
 public sealed record SkillPackage(
@@ -496,8 +523,9 @@ public sealed class SkillLibrary
         return Install(SkillPackageReader.FromEntries(entries), madeFrom is null ? "local" : "imported", madeFrom, overwrite, author: author ?? Environment.UserName);
     }
 
-    public SkillPackageResult Import(string path, bool overwrite = false, string? signature = null) =>
-        Install((Directory.Exists(path) ? SkillPackageReader.ReadFolder(path) : SkillPackageReader.Read(path)), "imported", Path.GetFileName(path), overwrite, signature);
+    /// <param name="from">Where it came from, as the review before its first run says it; the file's name when not given.</param>
+    public SkillPackageResult Import(string path, bool overwrite = false, string? signature = null, string? from = null) =>
+        Install((Directory.Exists(path) ? SkillPackageReader.ReadFolder(path) : SkillPackageReader.Read(path)), "imported", from ?? Path.GetFileName(path), overwrite, signature);
 
     public IReadOnlyList<SkillLibraryItem> List()
     {

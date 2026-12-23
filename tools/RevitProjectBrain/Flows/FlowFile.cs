@@ -33,6 +33,9 @@ public sealed class Flow
 
 public sealed class FlowProject
 {
+    /// <summary>The project's own id (docs/PROJECTS.md), which no rename changes; missing in a flow that knows only a name.</summary>
+    public string? Id { get; set; }
+    /// <summary>The project's name when the flow was put in it, for showing.</summary>
     public string? Name { get; set; }
     public List<string>? Files { get; set; }
 }

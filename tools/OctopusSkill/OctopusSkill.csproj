@@ -16,13 +16,17 @@
     <Compile Include="../RevitProjectBrain/SkillSignature.cs" Link="SkillSignature.cs" />
     <Compile Include="../RevitProjectBrain/SkillTrust.cs" Link="SkillTrust.cs" />
   </ItemGroup>
-  <!-- The marketplace's flows and agents (docs/MARKETPLACE.md): their packages and the flow file's rules, nothing else. -->
+  <!-- The marketplace's flows, agents and outside MCP servers (docs/MARKETPLACE.md): their packages and the flow file's rules, nothing else. -->
   <ItemGroup>
     <Compile Include="../RevitProjectBrain/Flows/FlowFile.cs" Link="Market/FlowFile.cs" />
     <Compile Include="../RevitProjectBrain/Flows/FlowValues.cs" Link="Market/FlowValues.cs" />
     <Compile Include="../RevitProjectBrain/Flows/FlowTriggers.cs" Link="Market/FlowTriggers.cs" />
     <Compile Include="../RevitProjectBrain/Flows/FlowPackage.cs" Link="Market/FlowPackage.cs" />
     <Compile Include="../RevitProjectBrain/Market/AgentPackage.cs" Link="Market/AgentPackage.cs" />
+    <Compile Include="../RevitProjectBrain/Market/MarketEntries.cs" Link="Market/MarketEntries.cs" />
+    <Compile Include="../RevitProjectBrain/Market/ServerPackage.cs" Link="Market/ServerPackage.cs" />
+    <Compile Include="../RevitProjectBrain/Servers/OutsideServer.cs" Link="Market/OutsideServer.cs" />
+    <Compile Include="../RevitProjectBrain/Servers/OutsideTool.cs" Link="Market/OutsideTool.cs" />
   </ItemGroup>
   <ItemGroup><Compile Include="../RevitProjectBrain/OctopusPaths.cs" Link="Shared/OctopusPaths.cs" /></ItemGroup>
   <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
@@ -45,4 +49,5 @@
     <PackageReference Include="System.Text.Json" Version="8.0.6" />
   </ItemGroup>
   <Import Project="../RevitProjectBrain/Compat/EmbedDependencies.targets" />
+  <ItemGroup><Compile Include="../RevitProjectBrain/ValueCheck.cs" Link="Shared/ValueCheck.cs" /></ItemGroup>
 </Project>

@@ -1,4 +1,4 @@
-name: Publish reviewed skills, flows and agents
+name: Publish reviewed skills, flows, agents and servers
 on:
   push:
     branches: [main]
@@ -21,7 +21,7 @@ jobs:
       - name: Validate, sign and index
         env:
           OCTOPUS_SIGNING_KEY: ${{ secrets.OCTOPUS_SIGNING_KEY }}
-        run: dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll index skills --flows flows --agents agents -o site --sign-key-env OCTOPUS_SIGNING_KEY
+        run: dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll index skills --flows flows --agents agents --servers servers -o site --sign-key-env OCTOPUS_SIGNING_KEY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/

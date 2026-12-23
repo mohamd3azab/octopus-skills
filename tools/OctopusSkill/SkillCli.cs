@@ -21,20 +21,22 @@ public static class SkillCli
                 "hash" => Array.Empty<string>(),
                 "sign" => new[] { "--key-env" },
                 "verify" => new[] { "--signature", "--public-key" },
-                "index" => new[] { "-o", "--sign-key-env", "--flows", "--agents" },
+                "index" => new[] { "-o", "--sign-key-env", "--flows", "--agents", "--servers" },
                 _ => throw new InvalidDataException("Unknown octoskill command.")
             };
             if (options.Keys.Except(allowed).Any()) throw new InvalidDataException("Unknown option for " + args[0] + ".");
             string Required(string name) => options.GetValueOrDefault(name) ?? throw new InvalidDataException("Missing " + name + ".");
             switch (args[0])
             {
-                case "validate" when MarketCli.IsFlow(args[1]) || MarketCli.IsAgent(args[1]):
+                case "validate" when MarketCli.IsFlow(args[1]) || MarketCli.IsAgent(args[1]) || MarketCli.IsServer(args[1]):
                 {
-                    // A flow or an agent of the marketplace (docs/MARKETPLACE.md).
+                    // A flow, an agent or an outside MCP server of the marketplace (docs/MARKETPLACE.md).
                     var problems = new List<string>();
                     var api = options.GetValueOrDefault("--revit-api");
                     if (MarketCli.IsFlow(args[1]))
                         MarketCli.ReadFlow(args[1], api, problems);
+                    else if (MarketCli.IsServer(args[1]))
+                        MarketCli.ReadServer(args[1], problems);
                     else
                         MarketCli.ReadAgent(args[1], api, problems);
                     foreach (var problem in problems)
@@ -79,7 +81,7 @@ public static class SkillCli
                 }
                 case "index":
                     Index(args[1], Required("-o"), options.GetValueOrDefault("--sign-key-env"),
-                        options.GetValueOrDefault("--flows"), options.GetValueOrDefault("--agents"));
+                        options.GetValueOrDefault("--flows"), options.GetValueOrDefault("--agents"), options.GetValueOrDefault("--servers"));
                     output.WriteLine("Catalog index written.");
                     return 0;
                 default: throw new InvalidDataException("Unknown command.");
@@ -123,7 +125,8 @@ public static class SkillCli
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    private static void Index(string root, string destination, string? keyVariable, string? flowsRoot = null, string? agentsRoot = null)
+    private static void Index(string root, string destination, string? keyVariable, string? flowsRoot = null, string? agentsRoot = null,
+        string? serversRoot = null)
     {
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("The skills root does not exist.");
         if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("The skills root cannot be a symbolic link.");
@@ -145,31 +148,23 @@ public static class SkillCli
         }
         if (problems.Count > 0) throw new InvalidDataException(string.Join(Environment.NewLine, problems));
         // Validate and sign every package before creating the publishable tree.
-        var skills = packages.Select(p => new
-        {
-            p.Manifest.Id, p.Manifest.Name, p.Manifest.Version, p.Manifest.Author, p.Manifest.Description,
-            p.Manifest.Family, p.Manifest.ChangesModel, p.Manifest.Revit, p.ContentHash,
-            // The marketplace's sections and its page before installing (docs/MARKETPLACE.md).
-            Kind = ToolPackage.KindOf(p.Manifest),
-            Inputs = ToolPackage.Fields(p.Manifest).Select(f => f.Label.Length > 0 ? f.Label : f.Name).Take(50).ToArray(),
-            Signature = keyVariable is null ? null : SkillSigning.Sign(p, keyVariable),
-            Package = $"packages/{p.Manifest.Id}-{p.Manifest.Version}.octoskill"
-        }).ToArray();
+        var skills = packages.Select(p => MarketEntries.Entry(p, keyVariable is null ? null : SkillSigning.Sign(p, keyVariable))).ToArray();
         var target = Path.GetFullPath(destination);
         var staging = target + ".staging-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(Path.Combine(staging, "packages"));
         try
         {
-            // Flows and agents (docs/MARKETPLACE.md): checked, packed and signed into the same packages folder.
-            var flows = MarketCli.Index(flowsRoot, flows: true, Path.Combine(staging, "packages"), keyVariable, problems);
-            var agents = MarketCli.Index(agentsRoot, flows: false, Path.Combine(staging, "packages"), keyVariable, problems);
+            // Flows, agents and servers (docs/MARKETPLACE.md): checked, packed and signed into the same packages folder.
+            var flows = MarketCli.Index(flowsRoot, "flows", Path.Combine(staging, "packages"), keyVariable, problems);
+            var agents = MarketCli.Index(agentsRoot, "agents", Path.Combine(staging, "packages"), keyVariable, problems);
+            var servers = MarketCli.Index(serversRoot, "servers", Path.Combine(staging, "packages"), keyVariable, problems);
             if (problems.Count > 0)
                 throw new InvalidDataException(string.Join(Environment.NewLine, problems));
             foreach (var package in packages)
                 WritePackage(Path.Combine(staging, "packages", $"{package.Manifest.Id}-{package.Manifest.Version}.octoskill"), package);
             File.WriteAllText(Path.Combine(staging, "index.json"), JsonSerializer.Serialize(new
             {
-                Format = 1, Generated = DateTimeOffset.UtcNow, Skills = skills, Flows = flows, Agents = agents
+                Format = 1, Generated = DateTimeOffset.UtcNow, Skills = skills, Flows = flows, Agents = agents, Servers = servers
             }, SkillPackageReader.Json));
             if (!Directory.Exists(target)) Directory.Move(staging, target);
             else
