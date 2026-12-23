@@ -1,0 +1,1 @@
+Open the plan you want to tag, then Run. Every door seen in the view without a tag gets one at its location, by category, horizontal, no leader. Doors that already have a tag in this view are skipped. One undo step.
