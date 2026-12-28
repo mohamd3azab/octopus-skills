@@ -1,8 +1,8 @@
 # Contributing a skill
 
 Octopus is a layer above engineering programs (Revit, AutoCAD, and Rhino with Grasshopper today). This repository takes
-skills, flows and agents. **Skills are C# scripts that run in Revit**, and the Octopus beta can install them now. Flows
-chain steps across the programs; flows and agents need Octopus Flow, which is not in the beta yet.
+skills, flows and agents. **Skills are C# scripts that run in Revit.** Flows
+chain steps across the programs. Octopus Flow can also publish your work for you, with no Git: see the [README](README.md#share-your-work).
 
 Use your AI app with Octopus MCP to develop a small C# method body against an open Revit model. Test it through Octopus's query or modify workflow, review its effects and approval preview, and keep its code and limitations. Domain counts, room associations and quantities continue to use programmed Octopus skills.
 
@@ -75,8 +75,6 @@ same check as a skill. Validate it:
     dotnet tools/OctopusSkill/bin/Release/net8.0/octoskill.dll validate agents/<id>/<version>
 
 # Contributing an MCP server
-
-This kind is not open in the public repository yet; it opens with the release that can connect servers.
 
 A server gives Octopus the tools of a program or a service it does not have. The marketplace holds its description,
 never the program:
